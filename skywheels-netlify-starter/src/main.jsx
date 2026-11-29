@@ -163,6 +163,7 @@ async function loadEmployees() {
 
   async function submitVehicle(e) {
     e.preventDefault();
+    const formElement = e.currentTarget;
     if (!supabase) return setNotice('Website setup is not complete yet. Please try again later.');
 
     const form = new FormData(e.currentTarget);
@@ -191,7 +192,7 @@ async function loadEmployees() {
 
       if (error) throw error;
 
-      e.currentTarget.reset();
+      formElement.reset();
       setNotice('Thanks! Your vehicle has been submitted and will appear after manager approval.');
     } catch (err) {
       setNotice(err.message || 'Sorry, your submission could not be sent.');

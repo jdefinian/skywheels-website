@@ -83,6 +83,22 @@ async function loadGallery() {
 }
 
 
+function go(to) {
+  setPage(to);
+  setMenuOpen(false);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+async function copyPhone(phone) {
+  try {
+    await navigator.clipboard.writeText(phone);
+    setNotice('Phone number copied!');
+  } catch {
+    setNotice('Please copy this number: ' + phone);
+  }
+  setTimeout(() => setNotice(''), 2600);
+}
+
 
 async function submitVehicle(e) {
   e.preventDefault();

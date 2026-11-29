@@ -117,12 +117,19 @@ async function uploadBackground(type, file) {
     if (!supabase) return;
     const { data: live } = await supabase.from('vehicles').select('*').eq('status', 'approved').order('created_at', { ascending: false });
     if (live) {
-      const withImages = await Promise.all(live.map(async v => {
+      const withImages = live.map(v => {
         const firstPath = v.photo_paths?.[0];
         if (!firstPath) return { ...v, imageUrl: null };
+
+        // External image links are used directly; older Supabase storage paths
+        // continue to work as before.
+        if (/^https?:\/\//i.test(firstPath)) {
+          return { ...v, imageUrl: firstPath };
+        }
+
         const { data } = supabase.storage.from('vehicle-photos').getPublicUrl(firstPath);
-return { ...v, imageUrl: data?.publicUrl || null };
-      }));
+        return { ...v, imageUrl: data?.publicUrl || null };
+      });
       setPublished(withImages);
     }
     if (session) {
@@ -157,38 +164,41 @@ async function loadEmployees() {
   async function submitVehicle(e) {
     e.preventDefault();
     if (!supabase) return setNotice('Website setup is not complete yet. Please try again later.');
+
     const form = new FormData(e.currentTarget);
-    const files = Array.from(form.getAll('photos')).filter(f => f && f.size);
-    if (!files.length) return setNotice('Please add at least one photograph.');
-    if (files.length > 5) return setNotice('Please upload no more than five photographs.');
-    if (files.some(f => !f.type.startsWith('image/') || f.size > 8 * 1024 * 1024)) return setNotice('Images must be JPG, PNG or WebP and under 8MB each.');
+    const photoUrl = String(form.get('photo_url') || '').trim();
+
+    try {
+      const parsedUrl = new URL(photoUrl);
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) throw new Error();
+    } catch {
+      return setNotice('Please enter a valid public photograph URL starting with https://');
+    }
+
     setSubmitting(true);
     try {
-      // Create the ID in the browser so the anonymous visitor does not need
-      // permission to read their pending row back from the database.
+      // Save the public image URL in photo_paths. No storage upload is needed.
       const vehicleId = crypto.randomUUID();
-      const paths = [];
-      for (const file of files) {
-        const path = `${vehicleId}/${crypto.randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '-')}`;
-        const { error: uploadError } = await supabase.storage.from('vehicle-photos').upload(path, file, { contentType: file.type, upsert: false });
-        if (uploadError) throw new Error('Photo upload failed: ' + uploadError.message);
-        paths.push(path);
-      }
-const { error } = await supabase.from('vehicles').insert({
-  id: vehicleId,
-  customer_name: form.get('customer_name').trim(),
-  vehicle_make_model: form.get('make_model').trim(),
-  vehicle_year: form.get('year') || null,
-  description: form.get('description').trim(),
-  status: 'pending',
-  photo_paths: paths
-});
+      const { error } = await supabase.from('vehicles').insert({
+        id: vehicleId,
+        customer_name: form.get('customer_name').trim(),
+        vehicle_make_model: form.get('make_model').trim(),
+        vehicle_year: form.get('year') || null,
+        description: form.get('description').trim(),
+        status: 'pending',
+        photo_paths: [photoUrl]
+      });
+
       if (error) throw error;
+
       e.currentTarget.reset();
       setNotice('Thanks! Your vehicle has been submitted and will appear after manager approval.');
     } catch (err) {
       setNotice(err.message || 'Sorry, your submission could not be sent.');
-    } finally { setSubmitting(false); setTimeout(() => setNotice(''), 6000); }
+    } finally {
+      setSubmitting(false);
+      setTimeout(() => setNotice(''), 6000);
+    }
   }
 
   async function signIn(e) {
@@ -240,7 +250,9 @@ const { error } = await supabase.from('vehicles').insert({
   async function removeVehicle(id) {
     if (!window.confirm('Permanently delete this vehicle and its uploaded photos?')) return;
     const item = [...pending, ...published].find(v => v.id === id);
-    if (item?.photo_paths?.length) await supabase.storage.from('vehicle-photos').remove(item.photo_paths);
+    // Only remove actual Supabase storage paths. External image URLs are not files in our bucket.
+    const storagePaths = (item?.photo_paths || []).filter(path => !/^https?:\/\//i.test(path));
+    if (storagePaths.length) await supabase.storage.from('vehicle-photos').remove(storagePaths);
     const { error } = await supabase.from('vehicles').delete().eq('id', id);
     if (!error) { setNotice('Vehicle deleted'); loadGallery(); } else setNotice(error.message);
     setTimeout(() => setNotice(''), 3000);
@@ -444,7 +456,16 @@ function Submit({ onSubmit, busy, configured }) {
     <form className="form-card" onSubmit={onSubmit}>
       <div className="form-heading"><h3>Vehicle submission</h3><span>All fields marked * are required</span></div>
       {!configured && <p className="setup-warning">The site owner must connect the database before submissions can be received.</p>}
-      <div className="form-grid"><label>Your name *<input name="customer_name" required maxLength="80" placeholder=""/></label><label>Vehicle make & model *<input name="make_model" required maxLength="100" placeholder=""/></label><label className="full">Tell us about your vehicle<textarea name="description" rows="4" maxLength="700" placeholder=""/></label><label className="full upload-label"><span>Vehicle photographs * <small>Up to 5 images, 8MB each</small></span><input name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple required/><span className="upload-hint"><Upload/> Choose photographs from your device</span></label></div>
+      <div className="form-grid"><label>Your name *<input name="customer_name" required maxLength="80" placeholder=""/></label><label>Vehicle make & model *<input name="make_model" required maxLength="100" placeholder=""/></label><label className="full">Tell us about your vehicle<textarea name="description" rows="4" maxLength="700" placeholder=""/></label><label className="full upload-label">
+  <span>Vehicle photograph URL *</span>
+  <input
+    name="photo_url"
+    type="url"
+    required
+    placeholder="https://example.com/my-vehicle.png"
+  />
+  <small>Paste a direct, publicly accessible link to a JPG, PNG or WebP image.</small>
+</label></div>
       <label className="consent"><input type="checkbox" required/> I confirm I have permission to submit these photographs and agree that approved images and vehicle details may be displayed in the Skywheels public gallery.</label>
       <button className="button primary submit-button" disabled={busy || !configured}>{busy ? 'Sending submission…' : 'Send for approval'} <ArrowRight size={17}/></button>
       <p className="privacy-note">Please do not include personal details, number plates or images you do not have permission to share.</p>

@@ -282,14 +282,20 @@ async function loadEmployees() {
 
         photoPath = path;
       }
-      const employee = {
-        name: formData.name.trim(),
-        job_title: formData.job_title.trim(),
-        phone: formData.phone.trim(),
-        photo_path: photoPath,
-        display_order: Number(formData.display_order) || 0,
-        is_active: formData.is_active
-      };
+      const displayOrder = Number(formData.display_order);
+
+if (!Number.isInteger(displayOrder) || displayOrder < 1) {
+  throw new Error('Display order must be a whole number starting at 1.');
+}
+
+const employee = {
+  name: formData.name.trim(),
+  job_title: formData.job_title.trim(),
+  phone: formData.phone.trim(),
+  photo_path: photoPath,
+  display_order: displayOrder,
+  is_active: formData.is_active
+};
 
       let result;
 
@@ -488,6 +494,9 @@ function Login({ onSubmit, busy, configured }) {
 
 function Manager({ pending, published, employees, removeEmployee, setEmployees, saveEmployee, moderate, remove, signOut, siteBackgrounds, uploadBackground }) {
     const [editingEmployee, setEditingEmployee] = useState(null);
+  const nextDisplayOrder = employees.length
+  ? Math.max(...employees.map(person => Number(person.display_order) || 0)) + 1
+  : 1;
   return <PageHero eyebrow="PRIVATE MANAGEMENT" title={<>MANAGER<br/><em>DASHBOARD.</em></>} description="Review customer submissions and manage the vehicles shown in the public gallery.">
     <div className="manager-top"><div><strong>{pending.length}</strong><span>Pending review</span></div><div><strong>{published.length}</strong><span>Published vehicles</span></div><button className="button ghost" onClick={signOut}><LogOut size={16}/> Sign out</button></div>
     <div className="website-appearance">
@@ -575,7 +584,14 @@ function Manager({ pending, published, employees, removeEmployee, setEmployees, 
 
           <label>
             Display order
-            <input name="display_order" type="number" defaultValue="0"/>
+            <input
+  name="display_order"
+  type="number"
+  min="1"
+  step="1"
+  defaultValue={nextDisplayOrder}
+  required
+/>
           </label>
 
           <label className="full upload-label">
@@ -691,9 +707,16 @@ function Manager({ pending, published, employees, removeEmployee, setEmployees, 
       </label>
 
       <label>
-        Display order
-        <input name="display_order" type="number" defaultValue={person.display_order}/>
-      </label>
+  Display order
+  <input
+    name="display_order"
+    type="number"
+    min="1"
+    step="1"
+    defaultValue={person.display_order}
+    required
+  />
+</label>
 
       <label className="full upload-label">
         Change photograph
